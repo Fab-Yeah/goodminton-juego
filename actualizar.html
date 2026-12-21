@@ -1,0 +1,48 @@
+<!doctype html>
+<!--
+  Pone la versión nueva del juego, ya descargada, y vuelve a él. Se llega con
+  el botón Actualizar. Es una página aparte y que no carga nada porque Chrome
+  no deja entrar la versión nueva mientras la página del juego tenga algo en
+  marcha con la anterior (por ejemplo, los sonidos que carga el primer toque).
+-->
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0E141B" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="data:," />
+    <title>Goodminton</title>
+    <style>
+      body {
+        display: grid;
+        place-items: center;
+        height: 100vh;
+        margin: 0;
+        background: #0e141b;
+        color: #a3adb8;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+    </style>
+  </head>
+  <body>
+    <p>Actualizando…</p>
+    <script>
+      (async () => {
+        let gone = false;
+        const back = () => {
+          if (gone) return;
+          gone = true;
+          location.replace('./' + location.search);
+        };
+        const registration = await navigator.serviceWorker?.getRegistration();
+        const waiting = registration?.waiting;
+        if (!waiting) return back();
+        navigator.serviceWorker.addEventListener('controllerchange', back, { once: true });
+        waiting.postMessage('activar');
+        // Si aun así no entra, se sigue jugando con la que hay; entrará al volver a abrir el juego.
+        setTimeout(back, 8000);
+      })();
+    </script>
+  </body>
+</html>
