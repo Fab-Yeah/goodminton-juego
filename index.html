@@ -1,0 +1,244 @@
+<!doctype html>
+<!--
+  La entrada de la versión publicada: pide la contraseña la primera vez, deja
+  la clave en el navegador y abre el juego (juego.html), que va cifrado. Con la
+  clave ya guardada, entra sola. La copia publicar/publicar.mjs como index.html.
+-->
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0E141B" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="iconos/icono-192.png" />
+    <link rel="apple-touch-icon" href="iconos/icono-180.png" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Goodminton" />
+    <title>Goodminton</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        display: grid;
+        place-items: center;
+        background: #0e141b;
+        color: #f2f5f8;
+        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      }
+
+      main {
+        display: grid;
+        justify-items: center;
+        gap: 14px;
+        width: min(320px, calc(100vw - 48px));
+      }
+
+      img {
+        border-radius: 22px;
+      }
+
+      h1 {
+        margin: 0 0 8px;
+        font-size: 26px;
+      }
+
+      form {
+        display: grid;
+        gap: 10px;
+        width: 100%;
+      }
+
+      form[hidden] {
+        display: none;
+      }
+
+      label {
+        color: #a3adb8;
+        font-size: 14px;
+      }
+
+      input,
+      button {
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 48px;
+        border-radius: 999px;
+        font: inherit;
+        font-size: 17px;
+      }
+
+      input {
+        padding: 0 18px;
+        border: 1px solid #3a4652;
+        background: #171f28;
+        color: #f2f5f8;
+      }
+
+      button {
+        border: 0;
+        background: #f5d547;
+        color: #0e141b;
+        font-weight: 700;
+      }
+
+      button:disabled {
+        opacity: 0.5;
+      }
+
+      p {
+        min-height: 1.4em;
+        margin: 0;
+        color: #a3adb8;
+        text-align: center;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img src="iconos/icono-192.png" alt="" width="96" height="96" />
+      <h1>Goodminton</h1>
+      <form id="entrar" hidden>
+        <label for="clave">Contraseña</label>
+        <input id="clave" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required />
+        <button type="submit">Entrar</button>
+      </form>
+      <p id="aviso" role="status"></p>
+    </main>
+    <script type="module">
+      const notice = document.querySelector('#aviso');
+      const form = document.querySelector('#entrar');
+      const input = document.querySelector('#clave');
+      const submit = form.querySelector('button');
+      const say = (text) => {
+        notice.textContent = text;
+      };
+      const bytes = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+
+      /** La base de datos del navegador donde queda la clave; la lee también el service worker. */
+      function database() {
+        return new Promise((resolve, reject) => {
+          const open = indexedDB.open('goodminton', 1);
+          open.onupgradeneeded = () => open.result.createObjectStore('clave');
+          open.onsuccess = () => resolve(open.result);
+          open.onerror = () => reject(open.error);
+        });
+      }
+
+      async function readKey() {
+        try {
+          const db = await database();
+          return await new Promise((resolve) => {
+            const read = db.transaction('clave').objectStore('clave').get('clave');
+            read.onsuccess = () => resolve(read.result ?? null);
+            read.onerror = () => resolve(null);
+          });
+        } catch {
+          return null;
+        }
+      }
+
+      async function saveKey(key) {
+        const db = await database();
+        await new Promise((resolve, reject) => {
+          const write = db.transaction('clave', 'readwrite');
+          write.objectStore('clave').put(key, 'clave');
+          write.oncomplete = resolve;
+          write.onerror = () => reject(write.error);
+        });
+      }
+
+      /** La clave sale de la contraseña; no se puede sacar del navegador, solo usarla para descifrar. */
+      async function derive(password, salt, rounds) {
+        const base = await crypto.subtle.importKey(
+          'raw',
+          new TextEncoder().encode(password.normalize('NFC')),
+          'PBKDF2',
+          false,
+          ['deriveKey'],
+        );
+        return crypto.subtle.deriveKey(
+          { name: 'PBKDF2', salt, iterations: rounds, hash: 'SHA-256' },
+          base,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['decrypt'],
+        );
+      }
+
+      /** Si la clave abre la prueba cifrada, es la buena. */
+      async function fits(key, proof) {
+        try {
+          await crypto.subtle.decrypt({ name: 'AES-GCM', iv: proof.slice(0, 12) }, key, proof.slice(12));
+          return true;
+        } catch {
+          return false;
+        }
+      }
+
+      /** Espera a que el juego esté guardado en el móvil y el service worker sirva esta página. */
+      async function ready(registration) {
+        if (!navigator.serviceWorker.controller) {
+          say('Guardando el juego en el móvil…');
+          const failed = new Promise((resolve) => {
+            const worker = registration.installing ?? registration.waiting;
+            worker?.addEventListener('statechange', () => {
+              if (worker.state === 'redundant') resolve(true);
+            });
+          });
+          const controlled = new Promise((resolve) =>
+            navigator.serviceWorker.addEventListener('controllerchange', () => resolve(false), { once: true }),
+          );
+          if (await Promise.race([failed, controlled])) {
+            say('No se ha podido descargar. Comprueba la conexión y vuelve a abrir el juego.');
+            return false;
+          }
+        }
+        return true;
+      }
+
+      const play = () => location.replace('juego.html' + location.search);
+
+      async function start() {
+        if (!('serviceWorker' in navigator) || !window.isSecureContext || !crypto.subtle) {
+          say('Este navegador no puede abrir el juego.');
+          return;
+        }
+        const registration = await navigator.serviceWorker.register('sw.js');
+        const lock = await (await fetch('clave.json', { cache: 'no-cache' })).json();
+        const proof = bytes(lock.prueba);
+        const kept = await readKey();
+        if (kept && (await fits(kept, proof))) {
+          if (await ready(registration)) play();
+          return;
+        }
+        form.hidden = false;
+        input.focus();
+        form.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          submit.disabled = true;
+          say('Comprobando…');
+          const key = await derive(input.value, bytes(lock.sal), lock.vueltas);
+          if (!(await fits(key, proof))) {
+            say('Contraseña incorrecta.');
+            submit.disabled = false;
+            input.select();
+            return;
+          }
+          await saveKey(key);
+          form.hidden = true;
+          if (await ready(registration)) play();
+        });
+      }
+
+      start().catch((error) => {
+        console.error(error);
+        say('No se ha podido abrir el juego. Comprueba la conexión.');
+      });
+    </script>
+  </body>
+</html>
