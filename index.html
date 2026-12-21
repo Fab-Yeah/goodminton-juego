@@ -104,6 +104,8 @@
       <img src="iconos/icono-192.png" alt="" width="96" height="96" />
       <h1>Goodminton</h1>
       <form id="entrar" hidden>
+        <!-- Para que el gestor de contraseñas del móvil la guarde con un nombre. -->
+        <input type="text" name="usuario" autocomplete="username" value="goodminton" hidden />
         <label for="clave">Contraseña</label>
         <input id="clave" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" required />
         <button type="submit">Entrar</button>
